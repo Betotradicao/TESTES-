@@ -9,8 +9,20 @@ main() {
 # INSTALADOR MULTI-TENANT - VPS LINUX
 # Sistema: Prevenção no Radar
 # Suporte a múltiplos clientes com subdomínios OU dominio personalizado (whitelabel)
-# VERSÃO 5.5: Atualizado Mai/2026
-#   NOVO (v5.5):
+# VERSÃO 5.6: Atualizado Nov/2026
+#   NOVO (v5.6):
+#   - minio_endpoint/minio_port gravados com o CONTAINER interno
+#     (prevencao-<cliente>-minio:9000), nao o IP publico. Com o IP
+#     publico o backend TRAVA no boot quando o hairpin NAT falha
+#     (obsidian-vault/bugs-resolvidos/2026-07-10-minio-endpoint-boot-hang.md)
+#   - Cliente que JA existe: o instalador PARA em vez de rodar
+#     'down -v' sozinho (modo CLI apagava o banco sem perguntar)
+#   - init: true no backend (igual Tradicao/SuperVital em producao):
+#     evita processo zumbi do ffmpeg do DVR
+#   - Firewall: em VPS NOVA (sem clientes) instala e liga o UFW; em VPS
+#     que ja roda clientes sem firewall, NAO liga (pode bloquear portas
+#     em uso). Se o UFW ja estiver ativo, so garante as regras.
+#   v5.5:
 #   - Suporte a WHITELABEL: cliente pode usar dominio proprio
 #     (ex: app.mameva.com.br) em vez de <cliente>.prevencaonoradar.com.br
 #   - Como usar:
@@ -57,7 +69,7 @@ echo "╔═══════════════════════�
 echo "║                                                            ║"
 echo "║   INSTALADOR MULTI-TENANT - PREVENÇÃO NO RADAR            ║"
 echo "║   Sistema com subdomínios por cliente                      ║"
-echo "║   VERSÃO: 5.4 (Maio 2026)                                  ║"
+echo "║   VERSÃO: 5.6 (Novembro 2026)                              ║"
 echo "║                                                            ║"
 echo "╚════════════════════════════════════════════════════════════╝"
 echo ""
@@ -120,19 +132,36 @@ echo ""
 # CONFIGURAR FIREWALL (UFW)
 # ============================================
 
-echo "🔥 Configurando Firewall (UFW)..."
+echo "🔥 Verificando Firewall (UFW)..."
 
-if ! command -v ufw &> /dev/null; then
-    apt-get update -qq
-    apt-get install -y -qq ufw
+# VPS NOVA (nenhum cliente em /root/clientes): instala e liga o UFW — protege o servidor.
+# VPS que JA roda clientes sem firewall: NAO liga — pode bloquear portas em uso (tuneis de
+# DVR/Oracle, Evolution...). A VPS 46 nao tem ufw (conferido em 25/11/2026).
+UFW_ATIVO=0
+VPS_NOVA=1
+ls -d /root/clientes/*/ &> /dev/null && VPS_NOVA=0
+if [ "$VPS_NOVA" = "1" ] && ! ufw status 2>/dev/null | grep -q "Status: active"; then
+    if ! command -v ufw &> /dev/null; then
+        apt-get update -qq
+        apt-get install -y -qq ufw
+    fi
+    ufw allow OpenSSH comment 'SSH access' 2>/dev/null || true
+    ufw allow 80/tcp comment 'HTTP' 2>/dev/null || true
+    ufw allow 443/tcp comment 'HTTPS' 2>/dev/null || true
+    ufw allow from 172.16.0.0/12 to any comment 'Docker containers' 2>/dev/null || true
+    ufw --force enable 2>/dev/null || true
+    UFW_ATIVO=1
+    echo "✅ VPS nova: firewall UFW instalado e ligado"
+elif command -v ufw &> /dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+    UFW_ATIVO=1
+    ufw allow OpenSSH comment 'SSH access' 2>/dev/null || true
+    ufw allow 80/tcp comment 'HTTP' 2>/dev/null || true
+    ufw allow 443/tcp comment 'HTTPS' 2>/dev/null || true
+    ufw allow from 172.16.0.0/12 to any comment 'Docker containers' 2>/dev/null || true
+    echo "✅ Firewall UFW ativo: regras basicas garantidas"
+else
+    echo "ℹ️  VPS ja tem clientes e o UFW nao esta ativo — firewall NAO alterado"
 fi
-
-ufw allow OpenSSH comment 'SSH access' 2>/dev/null || true
-ufw allow 80/tcp comment 'HTTP' 2>/dev/null || true
-ufw allow 443/tcp comment 'HTTPS' 2>/dev/null || true
-ufw allow from 172.16.0.0/12 to any comment 'Docker containers' 2>/dev/null || true
-ufw --force enable 2>/dev/null || true
-echo "✅ Firewall UFW configurado"
 echo ""
 
 # ============================================
@@ -307,12 +336,28 @@ else
 fi
 
 # Valida conflito de INSTANCE_ID (path existente)
+# Modo CLI (nome passado como argumento) NUNCA reinstala por cima: antes ele rodava
+# 'docker compose down -v' sozinho e apagava o banco do cliente sem perguntar.
+if [ -d "/root/clientes/$INSTANCE_ID" ] && [ -n "$1" ]; then
+    echo ""
+    echo "❌ Ja existe uma instalacao em /root/clientes/$INSTANCE_ID"
+    echo "   Para nao apagar dados, o instalador PAROU."
+    echo "   Para atualizar um cliente existente use o deploy (git pull + build --no-deps)."
+    echo "   Para reinstalar do zero, rode SEM argumentos (modo interativo) e confirme."
+    exit 1
+fi
 if [ -d "/root/clientes/$INSTANCE_ID" ] && [ -z "$1" ]; then
     echo ""
     echo "⚠️  Ja existe uma instalacao em /root/clientes/$INSTANCE_ID"
     read -p "Deseja REINSTALAR? Isso apagara todos os dados desse cliente! (s/n) [n]: " REINSTALL </dev/tty
     if [[ "$REINSTALL" != "s" && "$REINSTALL" != "S" ]]; then
         echo "❌ Instalação cancelada"
+        exit 1
+    fi
+    # Segunda confirmacao: apagar banco nao tem volta
+    read -p "Digite o nome do cliente ($INSTANCE_ID) para confirmar que quer APAGAR tudo: " CONFIRMA_NOME </dev/tty
+    if [ "$CONFIRMA_NOME" != "$INSTANCE_ID" ]; then
+        echo "❌ Nome nao confere. Instalação cancelada, nada foi apagado."
         exit 1
     fi
 fi
@@ -361,13 +406,9 @@ echo ""
 CLIENT_DIR="/root/clientes/$INSTANCE_ID"
 
 if [ -d "$CLIENT_DIR" ]; then
-    # Modo CLI: reinstala automaticamente (perigo, mas era o comportamento antigo)
-    # Modo interativo: ja foi perguntado e confirmado antes (na validacao de nome)
-    if [ -n "$1" ]; then
-        echo "⚠️  Cliente '$INSTANCE_ID' ja existe — reinstalando automaticamente..."
-    else
-        echo "🧹 Removendo instalacao anterior de '$INSTANCE_ID'..."
-    fi
+    # So chega aqui no modo interativo, depois das DUAS confirmacoes (s/n + nome).
+    # O modo CLI ja parou la em cima — nunca apaga cliente existente sozinho.
+    echo "🧹 Removendo instalacao anterior de '$INSTANCE_ID' (confirmado)..."
     cd "$CLIENT_DIR" 2>/dev/null || true
     docker compose -f docker-compose.yml down -v 2>/dev/null || true
     rm -rf "$CLIENT_DIR"
@@ -455,10 +496,12 @@ echo "   Túnel MSSQL: $TUNNEL_MSSQL_PORT"
 echo "   Túnel API ERP: $TUNNEL_API_PORT"
 echo ""
 
-# Abrir portas de túnel no UFW
-ufw allow $TUNNEL_ORACLE_PORT/tcp comment "Tunnel Oracle $CLIENT_NAME" 2>/dev/null || true
-ufw allow $TUNNEL_MSSQL_PORT/tcp comment "Tunnel MSSQL $CLIENT_NAME" 2>/dev/null || true
-ufw allow $TUNNEL_API_PORT/tcp comment "Tunnel API $CLIENT_NAME" 2>/dev/null || true
+# Abrir portas de túnel no UFW (so se o firewall estiver ativo — ver acima)
+if [ "$UFW_ATIVO" = "1" ]; then
+    ufw allow $TUNNEL_ORACLE_PORT/tcp comment "Tunnel Oracle $CLIENT_NAME" 2>/dev/null || true
+    ufw allow $TUNNEL_MSSQL_PORT/tcp comment "Tunnel MSSQL $CLIENT_NAME" 2>/dev/null || true
+    ufw allow $TUNNEL_API_PORT/tcp comment "Tunnel API $CLIENT_NAME" 2>/dev/null || true
+fi
 
 # ============================================
 # GERAR CREDENCIAIS SEGURAS
@@ -492,7 +535,7 @@ cat > .env << EOF
 # ============================================
 # CONFIGURAÇÃO DO CLIENTE: $CLIENT_NAME
 # Gerado em: $(date)
-# Versão do Instalador: 5.2
+# Versão do Instalador: 5.6
 # ============================================
 
 # Identificação
@@ -624,6 +667,8 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
+    # init (tini) recolhe processos filhos mortos — sem ele o ffmpeg do DVR vira zumbi
+    init: true
     environment:
       NODE_ENV: production
       PORT: 3001
@@ -1050,8 +1095,11 @@ WHERE NOT EXISTS (SELECT 1 FROM configurations WHERE key = 'minio_public_use_ssl
 INSERT INTO configurations (id, key, value, encrypted, created_at, updated_at)
 SELECT uuid_generate_v4(), 'minio_public_path', '/storage', false, NOW(), NOW()
 WHERE NOT EXISTS (SELECT 1 FROM configurations WHERE key = 'minio_public_path');
-UPDATE configurations SET value = '$HOST_IP' WHERE key = 'minio_endpoint';
-UPDATE configurations SET value = '$MINIO_API_PORT' WHERE key = 'minio_port';
+-- minio_endpoint/minio_port = CONTAINER interno (backend fala com o MinIO pela rede do
+-- Docker). NUNCA o IP publico: o boot do backend trava sem timeout se o hairpin NAT falhar.
+-- Quem usa o endereco publico e o NAVEGADOR -> minio_public_* acima.
+UPDATE configurations SET value = '${CONTAINER_PREFIX}-minio' WHERE key = 'minio_endpoint';
+UPDATE configurations SET value = '9000' WHERE key = 'minio_port';
 UPDATE configurations SET value = '$MINIO_CONSOLE_PORT' WHERE key = 'minio_console_port';
 UPDATE configurations SET value = '$POSTGRES_PORT' WHERE key = 'postgres_port';
 EOSQL
@@ -1177,7 +1225,8 @@ try:
 except:
     data = {"vps": {}}
 
-vps_key = "46"
+# chave = 1o numero do IP da VPS ("46" na 46.202.150.64, "31" na 31.97.82.235)
+vps_key = "$HOST_IP".split(".")[0] or "46"
 if vps_key not in data.get("vps", {}):
     data["vps"][vps_key] = {
         "ip": "$HOST_IP",
@@ -1232,7 +1281,7 @@ cat > "$CLIENT_DIR/INSTALACAO_INFO.txt" << EOF
 # INFORMAÇÕES DA INSTALAÇÃO
 # Cliente: $CLIENT_NAME
 # Data: $(date)
-# Instalador: v5.2
+# Instalador: v5.6
 # ============================================
 
 URLs:

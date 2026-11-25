@@ -25,6 +25,25 @@ Formato do EAN-13 que a balança gera:
 ```
 Cada cliente é configurado diferente: Tradição usa 5, SuperVital e Nunes usam 6.
 
+## 🌳 Árvore de categorias — o export de produtos NÃO mostra tudo (06/11/2026)
+O CSV "Descrição Seção/Grupo/SubGrupo" exportado do ERP só traz **553** subgrupos; o sistema
+tem **627**. Faltam os vazios e as seções inteiras de uso interno. Fonte certa = Oracle:
+`scripts/arvore-e-uso-consumo-oracle.js` (SELECT só, roda no container do backend).
+
+Seções que só aparecem pelo Oracle:
+- **18 USO INTERNO SUPRIMENTOS** — embalagens (sacolas, bandejas e formas, bobinas, outros),
+  limpeza, manutenção (elétrico/hidráulico, refrigeração, informática), escritório,
+  marketing, ferramentas de trabalho, combustível, gás-carvão, comodato
+- **19 USO INTERNO ATIVO IMOBILIZADO** > EQUIPAMENTOS (equipamentos / maquinários)
+- **999 Á DEFINIR > A DEFINIR > A DEFINIR** (com acento no Á da seção)
+- Insumos: PADARIA > PRODUÇÃO PRÓPRIA > INSUMOS DE PRODUÇÃO; AÇOUGUE > INSUMOS DE PRODUÇÃO > TEMPEROS
+
+**Prefixos de descrição de uso interno** (padrão da casa):
+`SUPRE EMB` embalagem · `SUPRE LIMP` limpeza · `SUPRE ADM` escritório · `SUPRE MKT` marketing ·
+`SUPRE USO INT` ferramenta/manutenção/gás · `SUPRE CMDT` comodato · `ATV` ativo/equipamento ·
+`PRD P` insumo padaria · `PRD A` insumo açougue · `FLV (INSUMO)` insumo hortifruti.
+⚠️ `(PRD)` no meio da descrição = **produção própria de venda** (receita do açougue), não uso.
+
 ## 🚀 Deploy
 Ver [[../arquitetura/deploy|Deploy Multi-Tenant]].
 

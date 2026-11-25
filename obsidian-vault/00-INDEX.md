@@ -10,6 +10,7 @@ Atalho: **Ctrl + G** ou clica no ícone de 3 bolinhas ligadas na barra lateral e
 - [[clientes/tradicao|Tradição]] — Loja única, rede local, Oracle Intersolid
 - [[clientes/maxvalle|MaxValle]] — Oracle Intersolid
 - [[clientes/nunes|Nunes]] — ⚠️ ERP diferente (RP INFO PostgreSQL)
+- [[clientes/castrioto|Castrioto]] — loja nova (nov/2026), cadastro reclassificado na árvore do Tradição
 
 ## 🏗️ Arquitetura
 - [[arquitetura/deploy|Deploy Multi-Tenant]]

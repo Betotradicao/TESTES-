@@ -17,6 +17,22 @@
 - **pg_trgm** (extensão para busca fuzzy PostgreSQL)
 - **Colunas operador** adicionais
 
+## 🛡️ v5.6 (25/11/2026) — 3 armadilhas que o instalador carregava
+Achadas comparando o que ele gera com Tradição/SuperVital em produção:
+
+| Armadilha | Efeito | Correção |
+|---|---|---|
+| Gravava `minio_endpoint = HOST_IP` e `minio_port = porta pública` depois do seed | Cliente funciona até o **1º restart**; aí o boot pode **travar sem timeout** (hairpin NAT) — [[2026-07-10-minio-endpoint-boot-hang]] | Grava `prevencao-<cliente>-minio` / `9000` |
+| Modo CLI com cliente **existente** rodava `docker compose down -v` **sozinho** | Apagava o banco do cliente sem perguntar | CLI **para**; interativo pede s/n **e** o nome do cliente |
+| `apt install ufw` + `ufw --force enable` | VPS 46 **não tem ufw**: instalar um cliente LIGARIA firewall na VPS inteira (4 clientes, Kontrata, Evolution, túneis) | VPS **nova** (sem `/root/clientes/*`) → liga; VPS **com clientes** e sem ufw → **não mexe**; ufw já ativo → só garante regras |
+
+Também: `init: true` no backend (como produção). Variáveis de ambiente conferidas contra
+`process.env` do backend: nada obrigatório faltando (Evolution, Santander etc. são pela tela).
+
+⚠️ O instalador faz `git reset --hard origin/TESTE` no **repo compartilhado** — antes de
+rodar, conferir `git log 7f2e89d..origin/TESTE -- packages/` (se mexer em `packages/`, o
+próximo deploy de QUALQUER cliente pega esse código).
+
 ## 📦 Comando de instalação
 ```bash
 bash <(curl -s https://raw.githubusercontent.com/Betotradicao/TESTES-/TESTE/InstaladorVPS/install-multitenant.sh)

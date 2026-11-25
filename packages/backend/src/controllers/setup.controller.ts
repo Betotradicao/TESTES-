@@ -26,17 +26,13 @@ export class SetupController {
       }
 
       const userRepository = AppDataSource.getRepository(User);
-
-      // Verificar se existe pelo menos um usuário que NÃO seja o master Roberto
-      // O sistema precisa de setup se só existe o usuário master (ou nenhum usuário)
-      const adminUsers = await userRepository.count({
-        where: { username: 'Roberto', isMaster: true }
-      });
-
       const totalUsers = await userRepository.count();
 
-      // Se só existe o master Roberto (ou nenhum usuário), precisa de setup
-      const needsSetup = totalUsers === 0 || (totalUsers === 1 && adminUsers === 1);
+      // So pede o first-setup se NAO existe nenhum usuario. O master Roberto e criado no boot,
+      // entao instalacao nova vai direto pro login: o master entra e gera o link de primeiro
+      // acesso do admin do cliente (Configuracoes de Rede > Resetar Senha Admin).
+      // Antes: "so existe o master" tambem caia no first-setup — tela que o Roberto nao usa mais.
+      const needsSetup = totalUsers === 0;
 
       return res.json({
         needsSetup,
