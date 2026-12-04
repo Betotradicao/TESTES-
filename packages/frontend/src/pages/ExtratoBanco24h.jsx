@@ -105,6 +105,7 @@ const DEFAULT_COLUMNS = [
   { id: 'diaSemana', label: 'Dia', sortable: true, align: 'center' },
   { id: 'hora', label: 'Hora', sortable: true, align: 'left' },
   { id: 'previsaoCredito', label: 'Credito Banco', sortable: true, align: 'center' },
+  { id: 'creditoReal', label: 'Caiu no Banco', sortable: true, align: 'center' },
   { id: 'situacao', label: 'Situacao', sortable: true, align: 'left' },
   { id: 'valor', label: 'Valor Depositado', sortable: true, align: 'right', numeric: true },
   { id: 'valorDigitado', label: 'Valor Digitado', sortable: true, align: 'right', numeric: true },
@@ -116,8 +117,12 @@ const DEFAULT_COLUMNS = [
   { id: 'ced_10', label: 'R$ 10', sortable: true, align: 'center', cedula: 10 },
   { id: 'ced_5', label: 'R$ 5', sortable: true, align: 'center', cedula: 5 },
   { id: 'ced_2', label: 'R$ 2', sortable: true, align: 'center', cedula: 2 },
-  { id: 'nsuTransacao', label: 'NSU', sortable: true, align: 'right' },
+  // No comprovante do ATM o NSU são os 4 últimos dígitos do "ID" (ex.: ID 924192105013 → NSU 5013)
+  { id: 'nsuTransacao', label: 'NSU (fim do ID)', sortable: true, align: 'right' },
+  { id: 'identicacao', label: 'ID Depositante', sortable: true, align: 'center' },
 ];
+
+const chaveDeposito = (d) => `${d.nsuTransacao}|${d.dataHoraTransacao}`;
 
 export default function ExtratoBanco24h() {
   const [loading, setLoading] = useState(true);
@@ -179,6 +184,50 @@ export default function ExtratoBanco24h() {
   }, [filters.dataInicial, filters.dataFinal]);
 
   useEffect(() => { fetchDepositos(); }, [fetchDepositos]);
+
+  // Conferência com o extrato do banco (separada: se o banco falhar, a tabela continua)
+  const [conc, setConc] = useState(null);
+  const [concLoading, setConcLoading] = useState(false);
+  const [concError, setConcError] = useState(null);
+
+  const fetchConciliacao = useCallback(async () => {
+    setConcLoading(true);
+    setConcError(null);
+    try {
+      const res = await api.get('/banco24horas/conciliacao', {
+        params: { dataInicial: filters.dataInicial, dataFinal: filters.dataFinal },
+        timeout: 180000
+      });
+      setConc(res.data);
+    } catch (err) {
+      setConc(null);
+      setConcError(err.response?.data?.details || err.message || 'Erro na conferencia com o banco');
+    } finally {
+      setConcLoading(false);
+    }
+  }, [filters.dataInicial, filters.dataFinal]);
+
+  useEffect(() => { fetchConciliacao(); }, [fetchConciliacao]);
+
+  const consultar = () => { fetchDepositos(); fetchConciliacao(); };
+
+  // Status do depósito no banco: { tipo: 'ok'|'falta'|'aguardando'|'sem', data }
+  const statusBanco = useCallback((dep) => {
+    if (!conc || !conc.disponivel) return { tipo: 'sem' };
+    const k = chaveDeposito(dep);
+    if (!(k in conc.creditoPorDeposito)) return { tipo: 'sem' };
+    const data = conc.creditoPorDeposito[k];
+    if (data) return { tipo: 'ok', data };
+    const dia = dep.dataHoraTransacao.slice(0, 10);
+    const limite = new Date(`${dia}T12:00:00Z`);
+    limite.setUTCDate(limite.getUTCDate() + (conc.prazoCreditoDias || 5));
+    return limite.toISOString().slice(0, 10) <= conc.extratoAte ? { tipo: 'falta' } : { tipo: 'aguardando' };
+  }, [conc]);
+
+  const naoCreditados = useMemo(
+    () => depositos.filter(d => statusBanco(d).tipo === 'falta'),
+    [depositos, statusBanco]
+  );
 
   // Detectar quais denominações existem nos dados
   const denominacoesPresentes = useMemo(() => {
@@ -248,6 +297,14 @@ export default function ExtratoBanco24h() {
       } else if (key === 'situacao') {
         aVal = a.situacao || '';
         bVal = b.situacao || '';
+      } else if (key === 'creditoReal') {
+        const ordem = { falta: '0', aguardando: '1', sem: '2' };
+        const sA = statusBanco(a), sB = statusBanco(b);
+        aVal = sA.tipo === 'ok' ? '3' + sA.data : ordem[sA.tipo];
+        bVal = sB.tipo === 'ok' ? '3' + sB.data : ordem[sB.tipo];
+      } else if (key === 'identicacao') {
+        aVal = a.identicacao || '';
+        bVal = b.identicacao || '';
       } else if (key === 'nsuTransacao') {
         aVal = a.nsuTransacao || 0;
         bVal = b.nsuTransacao || 0;
@@ -265,7 +322,7 @@ export default function ExtratoBanco24h() {
       if (aVal > bVal) return sortConfig.direction === 'asc' ? 1 : -1;
       return 0;
     });
-  }, [depositos, sortConfig]);
+  }, [depositos, sortConfig, statusBanco]);
 
   const handleSort = (key) => {
     setSortConfig(prev => ({
@@ -444,9 +501,40 @@ export default function ExtratoBanco24h() {
           </span>
         );
 
+      case 'creditoReal': {
+        if (concLoading) return <span className="text-xs text-gray-400 animate-pulse">conferindo...</span>;
+        const st = statusBanco(dep);
+        if (st.tipo === 'ok') {
+          const [, m, d] = st.data.split('-');
+          return (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-green-100 border border-green-300 text-green-700 whitespace-nowrap"
+              title="Credito DEP DINHEIRO ETV encontrado no extrato do banco">
+              <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd"/></svg>
+              {d}/{m}
+            </span>
+          );
+        }
+        if (st.tipo === 'falta') {
+          return (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 border border-red-300 text-red-700 whitespace-nowrap"
+              title="Passou o prazo e o valor nao apareceu no extrato do banco">
+              Nao caiu
+            </span>
+          );
+        }
+        if (st.tipo === 'aguardando') {
+          return <span className="text-xs text-gray-500 whitespace-nowrap">Aguardando</span>;
+        }
+        return <span className="text-gray-300">-</span>;
+      }
+
+      case 'identicacao':
+        return <span className="font-mono text-xs text-gray-600 whitespace-nowrap">{dep.identicacao || '-'}</span>;
+
       case 'nsuTransacao':
         return (
-          <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-full bg-orange-100 border border-orange-300 text-orange-700 font-mono font-bold text-xs whitespace-nowrap">
+          <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-full bg-orange-100 border border-orange-300 text-orange-700 font-mono font-bold text-xs whitespace-nowrap"
+            title="No comprovante do ATM: os 4 ultimos digitos do campo ID">
             {dep.nsuTransacao}
           </span>
         );
@@ -564,7 +652,7 @@ export default function ExtratoBanco24h() {
                 onChange={(e) => setFilters(f => ({ ...f, dataFinal: e.target.value }))}
                 className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-500" />
             </div>
-            <button onClick={fetchDepositos} disabled={loading}
+            <button onClick={consultar} disabled={loading}
               className="bg-orange-500 text-white px-5 py-2 rounded-lg text-sm font-medium hover:bg-orange-600 transition-colors flex items-center gap-2 disabled:opacity-50">
               {loading ? (
                 <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -589,6 +677,68 @@ export default function ExtratoBanco24h() {
             <p className="text-red-500 text-xs mt-1">Verifique as configuracoes do Banco 24horas em Configuracoes do sistema.</p>
           </div>
         )}
+
+        {/* Conferência com o extrato do banco */}
+        {!loading && concLoading && (
+          <div className="bg-gray-50 border border-gray-200 rounded-xl p-3 mb-4 text-xs text-gray-500 animate-pulse">
+            Conferindo depositos com o extrato do banco...
+          </div>
+        )}
+        {!concLoading && concError && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4 text-xs text-amber-700">
+            Nao foi possivel conferir com o extrato do banco: {concError}
+          </div>
+        )}
+        {!concLoading && conc && !conc.disponivel && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4 text-xs text-amber-700">
+            Conferencia com o banco indisponivel: {conc.motivo}
+          </div>
+        )}
+        {!concLoading && conc?.disponivel && (() => {
+          const extras = conc.creditosSemDeposito || [];
+          const porDia = extras.reduce((m, c) => {
+            m[c.data] = m[c.data] || { n: 0, v: 0 };
+            m[c.data].n++; m[c.data].v += c.valor;
+            return m;
+          }, {});
+          const tudoOk = extras.length === 0 && naoCreditados.length === 0;
+          return (
+            <div className="space-y-3 mb-4">
+              {tudoOk && (
+                <div className="bg-green-50 border border-green-200 rounded-xl p-3 text-xs text-green-700">
+                  Conferido com o extrato {conc.conta?.nome}: todo deposito caiu no banco e nao ha credito sem deposito no periodo.
+                </div>
+              )}
+              {extras.length > 0 && (
+                <div className="bg-red-50 border border-red-300 rounded-xl p-4">
+                  <p className="text-red-700 text-sm font-bold">
+                    Credito no banco SEM deposito no ATM: {extras.length} lancamento(s) — {formatCentavos(conc.totalSemDeposito)}
+                  </p>
+                  <p className="text-red-600 text-xs mt-1">
+                    Entrou na conta {conc.conta?.nome} como DEP DINHEIRO ETV, mas nao existe deposito de mesmo valor no ATM. Pode ser credito em duplicidade da TecBan.
+                  </p>
+                  <div className="flex flex-wrap gap-2 mt-2">
+                    {Object.entries(porDia).sort(([a], [b]) => a.localeCompare(b)).map(([dia, t]) => (
+                      <span key={dia} className="bg-white border border-red-200 rounded-lg px-2.5 py-1 text-xs text-red-700">
+                        <strong>{formatDate(dia)}</strong>: {t.n} lanc. — {formatCentavos(t.v)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {naoCreditados.length > 0 && (
+                <div className="bg-red-50 border border-red-300 rounded-xl p-4">
+                  <p className="text-red-700 text-sm font-bold">
+                    Deposito que NAO caiu no banco: {naoCreditados.length} — {formatCentavos(naoCreditados.reduce((s, d) => s + d.valor, 0))}
+                  </p>
+                  <p className="text-red-600 text-xs mt-1">
+                    Passaram {conc.prazoCreditoDias} dias e o valor nao apareceu no extrato. Clique no titulo da coluna "Caiu no Banco" para trazer esses depositos pro topo (use o NSU para reclamar com a TecBan).
+                  </p>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Tabela de depositos */}
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">

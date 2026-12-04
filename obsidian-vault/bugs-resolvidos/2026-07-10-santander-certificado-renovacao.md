@@ -244,6 +244,27 @@ abrir chamado com os `trackingId` (cada tentativa gera um; ex.
 esperava. Pergunta pro suporte: *"a aplicação mostra validade 09/06/2027 no portal, mas a
 API devolve Unauthorized hash — o certificado novo foi propagado pro gateway?"*
 
+## 🏧 04/12/2026 — o Banco 24h (TecBan) usa o MESMO certificado da LTDA e ninguém trocou
+
+**Sintoma:** tela Banco 24horas → `HTTP 403: User is not authorized to access this resource
+with an explicit deny in an identity-based policy` (texto do AWS API Gateway = o autorizador
+da TecBan recusou a assinatura do JWT).
+
+**Causa medida:** `banco24horas.service.ts` assina o JWT com **`/app/certificates/santander-private.key`**
+(arquivo fixo, extraído em 12/02/2026). Comparando o modulus: essa chave é do **PFX antigo da
+SANTANDER LTDA, vencido em 23/07/2026** (`bank_a25e...pfx.bak-20260725-vencido`). A renovação do
+Santander trocou o `bank_<id>.pfx`, mas o Banco 24h lê outro arquivo → ficou com o vencido.
+> ⚠️ `banco24horas.key/.cer` (CN=tradicao.banco24horas, autoassinado de fev) **não é usado** pelo código.
+
+**Portal TecBan** (Configurações > Usuários API, Identificação = `banco24h_user_id`):
+recusa `.pfx` com `CertificadoException: Certificado inválido`. Precisa só a parte **pública**
+do certificado da folha (`-nokeys -clcerts`), em `.cer` PEM ou DER.
+
+**Na renovação anual, além do Santander:**
+1. Subir o `.cer` público novo no usuário API da TecBan.
+2. Trocar `santander-private.key` pela chave do PFX novo (backup do antigo antes).
+3. Banco 24horas → Testar (o `/test` chama `clearCache()`, não precisa restart).
+
 ## 🔑 Resumo pro futuro (renovação anual)
 1. Nova senha do PFX (typo é comum) → testar com `openssl pkcs12 -info`.
 2. Converter `.pfx` → `.cer` cadeia completa (comando acima).

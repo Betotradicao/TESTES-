@@ -306,6 +306,95 @@ export class Banco24horasService {
   }
 
   /**
+   * Conferência ATM x banco: casa cada depósito com o crédito "DEP DINHEIRO ETV" no extrato
+   * Santander da conta de crédito (um lançamento por depósito, mesmo valor).
+   * Regra do casamento: mesmo valor, crédito no dia do depósito ou até 5 dias depois
+   * (fim de semana + feriado). Depósitos de 7 dias antes entram como folga, senão os créditos
+   * do começo do período aparecem como "sem depósito" (efeito de borda).
+   * Datas em YYYY-MM-DD (horário de Brasília).
+   */
+  static async getConciliacao(dataInicial: string, dataFinal: string): Promise<any> {
+    const { AppDataSource } = require('../config/database');
+    const { BankAccount } = require('../entities/BankAccount');
+    const { fetchBankPages } = require('./conciliacao.service');
+
+    const addDias = (ymd: string, n: number) => {
+      const d = new Date(`${ymd}T12:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + n);
+      return d.toISOString().slice(0, 10);
+    };
+    const diffDias = (a: string, b: string) =>
+      Math.round((new Date(`${a}T12:00:00Z`).getTime() - new Date(`${b}T12:00:00Z`).getTime()) / 86400000);
+    const hoje = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+
+    const FOLGA_ANTES = 7;
+    const PRAZO_CREDITO = 5;
+
+    // Depósitos: período + folga antes (fim do dia BRT = 03:00Z do dia seguinte)
+    const depInicio = addDias(dataInicial, -FOLGA_ANTES);
+    const { resultados: depositos } = await this.getAllDepositos(
+      `${depInicio}T03:00:00Z`,
+      `${addDias(dataFinal, 1)}T02:59:59Z`
+    );
+
+    // Conta de crédito do ATM -> conta Santander cadastrada
+    const contaAtm = depositos.find(d => d.conta)?.conta;
+    const semZero = (s: any) => String(s || '').replace(/\D/g, '').replace(/^0+/, '');
+    const contas = await AppDataSource.getRepository(BankAccount).find({ where: { ativo: true } });
+    const conta = contaAtm ? contas.find((c: any) => semZero(c.conta) === semZero(contaAtm)) : null;
+    if (!conta) {
+      return {
+        disponivel: false,
+        motivo: contaAtm
+          ? `Conta de credito ${contaAtm} do ATM nao esta cadastrada em Cadastro de Contas`
+          : 'Sem depositos no periodo',
+      };
+    }
+
+    // Extrato: do início do período até o prazo de crédito do último dia (sem passar de hoje)
+    const extFim = addDias(dataFinal, PRAZO_CREDITO) > hoje ? hoje : addDias(dataFinal, PRAZO_CREDITO);
+    const extInicio = depInicio;
+    const itens = await fetchBankPages(conta.id, extInicio, extFim);
+    const creditos = itens
+      .filter((x: any) => x.creditDebitType === 'CREDITO' && /DEP DINHEIRO ETV/i.test(x.transactionName || ''))
+      .map((x: any) => ({
+        data: String(x.transactionDate).split('/').reverse().join('-'),
+        valor: Math.round(parseFloat(x.amount) * 100),
+      }))
+      .sort((a: any, b: any) => a.data.localeCompare(b.data));
+
+    const fila = depositos
+      .map(d => ({ d, dia: d.dataHoraTransacao.slice(0, 10), usado: false, credito: null as string | null }))
+      .sort((a, b) => a.d.dataHoraTransacao.localeCompare(b.d.dataHoraTransacao));
+
+    const semDeposito: Array<{ data: string; valor: number }> = [];
+    for (const c of creditos) {
+      const m = fila.find(f => !f.usado && f.d.valor === c.valor && f.dia <= c.data && diffDias(c.data, f.dia) <= PRAZO_CREDITO);
+      if (m) { m.usado = true; m.credito = c.data; }
+      else semDeposito.push(c);
+    }
+
+    const chave = (d: DepositoResult) => `${d.nsuTransacao}|${d.dataHoraTransacao}`;
+    const creditoPorDeposito: Record<string, string | null> = {};
+    for (const f of fila) {
+      if (f.dia >= dataInicial && f.dia <= dataFinal) creditoPorDeposito[chave(f.d)] = f.credito;
+    }
+
+    // Só acusa crédito sem depósito dentro do período pedido (antes dele faltaria folga)
+    const creditosSemDeposito = semDeposito.filter(c => c.data >= dataInicial && c.data <= dataFinal);
+
+    return {
+      disponivel: true,
+      conta: { nome: conta.nome, agencia: conta.agencia, conta: conta.conta },
+      extratoAte: extFim,
+      prazoCreditoDias: PRAZO_CREDITO,
+      creditoPorDeposito,
+      creditosSemDeposito,
+      totalSemDeposito: creditosSemDeposito.reduce((s, c) => s + c.valor, 0),
+    };
+  }
+
+  /**
    * Testa conexão com a API
    */
   static async testConnection(): Promise<{ success: boolean; message: string; data?: any }> {

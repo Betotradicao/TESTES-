@@ -183,7 +183,7 @@ function splitIntoMonths(initialDate: string, finalDate: string): Array<{start: 
 }
 
 /** Fetch all pages from Santander API for a date range */
-async function fetchBankPages(bankId: string, initialDate: string, finalDate: string): Promise<any[]> {
+export async function fetchBankPages(bankId: string, initialDate: string, finalDate: string): Promise<any[]> {
   const pageSize = 50;
   const BATCH_SIZE = 5;
 

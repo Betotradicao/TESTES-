@@ -52,6 +52,29 @@ export class Banco24horasController {
   }
 
   /**
+   * GET /api/banco24horas/conciliacao
+   * Confere cada depósito do ATM contra o crédito no extrato Santander
+   * Query params: dataInicial, dataFinal (YYYY-MM-DD)
+   */
+  async getConciliacao(req: Request, res: Response) {
+    try {
+      const { dataInicial, dataFinal } = req.query;
+      const ymd = /^\d{4}-\d{2}-\d{2}$/;
+      if (!ymd.test(String(dataInicial || '')) || !ymd.test(String(dataFinal || ''))) {
+        return res.status(400).json({ error: 'dataInicial e dataFinal são obrigatórios (formato YYYY-MM-DD)' });
+      }
+      const data = await Banco24horasService.getConciliacao(String(dataInicial), String(dataFinal));
+      return res.json(data);
+    } catch (error: any) {
+      const detalhe = error.response
+        ? `HTTP ${error.response.status} do banco`
+        : error.message;
+      console.error('[Banco24h] Erro na conciliacao:', detalhe);
+      return res.status(500).json({ error: 'Falha na conferencia com o banco', details: detalhe });
+    }
+  }
+
+  /**
    * GET /api/banco24horas/config
    * Retorna configuração pública
    */
