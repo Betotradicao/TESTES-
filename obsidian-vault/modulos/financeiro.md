@@ -19,7 +19,14 @@ Módulos de gestão financeira: entradas, saídas, bancos, boletos, extratos.
   🔑 **O "ID" do comprovante termina com o NSU**: `ID 924192105013` = NSU `5013` (conferido em
   2 comprovantes de 03/12/2026). O NSU é contador do ATM 41017, pula números e **volta a 0
   depois de 9999** → identificar um depósito sempre por NSU + data.
-- Tela: coluna **"Caiu no Banco"** + alertas (crédito sem depósito / depósito que não caiu) via
+- ⚠️ **A TecBan atrasa e às vezes NÃO credita:** 24–25/11/2026 sem crédito nenhum (tudo veio
+  26–27/11); 4 depósitos de 23/11 17:11–17:19 (NSU 7939/7947/7949/7956, R$ 17.610) **nunca caíram**;
+  desde 02/12 18:39 nada caiu. Suspeita: TecBan compensando os R$ 25.730 (carta cita arts. 368/369)
+  → confirmar com eles antes de devolver por PIX. Por isso o casamento usa **prazo 10 dias + folga
+  de 15 dias** (com 5/7 deu falso "no banco e não no caixa" de R$ 1.700 em 02/12).
+- Tela: status por linha CONCILIADO / NÃO CAIU (passou do dia previsto) / AGUARDANDO + filtros
+  "No caixa e NÃO no banco" / "No banco e NÃO no caixa". Mês inteiro ≈ 90s (o nginx do host dá
+  300s no /api, ok). Primeira versão: coluna **"Caiu no Banco"** + alertas (crédito sem depósito / depósito que não caiu) via
   `GET /banco24horas/conciliacao` (`Banco24horasService.getConciliacao`). Leva ~45s para 20 dias
   (extrato LTDA tem ~200 lançamentos/dia, paginado de 50 em 50).
 - Auditoria: casar cada `DEP DINHEIRO ETV` com um depósito do ATM de mesmo valor e data ≤ crédito

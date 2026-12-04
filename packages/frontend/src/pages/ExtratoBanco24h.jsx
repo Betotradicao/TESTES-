@@ -218,16 +218,25 @@ export default function ExtratoBanco24h() {
     if (!(k in conc.creditoPorDeposito)) return { tipo: 'sem' };
     const data = conc.creditoPorDeposito[k];
     if (data) return { tipo: 'ok', data };
-    const dia = dep.dataHoraTransacao.slice(0, 10);
-    const limite = new Date(`${dia}T12:00:00Z`);
-    limite.setUTCDate(limite.getUTCDate() + (conc.prazoCreditoDias || 5));
-    return limite.toISOString().slice(0, 10) <= conc.extratoAte ? { tipo: 'falta' } : { tipo: 'aguardando' };
+    // Não caiu = o dia previsto de crédito já passou (o extrato vai até hoje)
+    const prev = calcularPrevisaoCredito(dep.dataHoraTransacao);
+    const previsto = prev ? prev.dataCredito.toISOString().slice(0, 10) : null;
+    if (previsto && previsto < conc.extratoAte) return { tipo: 'falta', previsto };
+    return { tipo: 'aguardando', previsto };
   }, [conc]);
 
-  const naoCreditados = useMemo(
-    () => depositos.filter(d => statusBanco(d).tipo === 'falta'),
-    [depositos, statusBanco]
-  );
+  // Filtro da conferência: todos | conciliados | caixaSemBanco | aguardando | bancoSemCaixa
+  const [filtroConc, setFiltroConc] = useState('todos');
+  const contagem = useMemo(() => {
+    const c = { conciliados: [], caixaSemBanco: [], aguardando: [] };
+    depositos.forEach(d => {
+      const t = statusBanco(d).tipo;
+      if (t === 'ok') c.conciliados.push(d);
+      else if (t === 'falta') c.caixaSemBanco.push(d);
+      else if (t === 'aguardando') c.aguardando.push(d);
+    });
+    return c;
+  }, [depositos, statusBanco]);
 
   // Detectar quais denominações existem nos dados
   const denominacoesPresentes = useMemo(() => {
@@ -265,8 +274,12 @@ export default function ExtratoBanco24h() {
 
   // Ordenação genérica
   const depositosOrdenados = useMemo(() => {
-    if (!sortConfig.key) return depositos;
-    return [...depositos].sort((a, b) => {
+    const base = filtroConc === 'conciliados' ? contagem.conciliados
+      : filtroConc === 'caixaSemBanco' ? contagem.caixaSemBanco
+      : filtroConc === 'aguardando' ? contagem.aguardando
+      : depositos;
+    if (!sortConfig.key) return base;
+    return [...base].sort((a, b) => {
       let aVal, bVal;
       const key = sortConfig.key;
 
@@ -322,7 +335,7 @@ export default function ExtratoBanco24h() {
       if (aVal > bVal) return sortConfig.direction === 'asc' ? 1 : -1;
       return 0;
     });
-  }, [depositos, sortConfig, statusBanco]);
+  }, [depositos, sortConfig, statusBanco, filtroConc, contagem]);
 
   const handleSort = (key) => {
     setSortConfig(prev => ({
@@ -504,26 +517,24 @@ export default function ExtratoBanco24h() {
       case 'creditoReal': {
         if (concLoading) return <span className="text-xs text-gray-400 animate-pulse">conferindo...</span>;
         const st = statusBanco(dep);
+        const ddmm = (ymd) => { const [, m, d] = ymd.split('-'); return `${d}/${m}`; };
+        const selo = (cls, titulo, sub, dica) => (
+          <span className="inline-flex flex-col items-center gap-0.5" title={dica}>
+            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-extrabold border whitespace-nowrap ${cls}`}>{titulo}</span>
+            {sub && <span className="text-xs font-semibold text-gray-500 whitespace-nowrap">{sub}</span>}
+          </span>
+        );
         if (st.tipo === 'ok') {
-          const [, m, d] = st.data.split('-');
-          return (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-green-100 border border-green-300 text-green-700 whitespace-nowrap"
-              title="Credito DEP DINHEIRO ETV encontrado no extrato do banco">
-              <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd"/></svg>
-              {d}/{m}
-            </span>
-          );
+          return selo('bg-green-100 border-green-400 text-green-700', 'CONCILIADO', `caiu ${ddmm(st.data)}`,
+            'Credito DEP DINHEIRO ETV encontrado no extrato do banco');
         }
         if (st.tipo === 'falta') {
-          return (
-            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 border border-red-300 text-red-700 whitespace-nowrap"
-              title="Passou o prazo e o valor nao apareceu no extrato do banco">
-              Nao caiu
-            </span>
-          );
+          return selo('bg-red-100 border-red-400 text-red-700', 'NAO CAIU', `previsto ${ddmm(st.previsto)}`,
+            'O dia previsto ja passou e o valor nao apareceu no extrato do banco');
         }
         if (st.tipo === 'aguardando') {
-          return <span className="text-xs text-gray-500 whitespace-nowrap">Aguardando</span>;
+          return selo('bg-gray-100 border-gray-300 text-gray-600', 'AGUARDANDO', st.previsto ? `previsto ${ddmm(st.previsto)}` : null,
+            'Ainda dentro do prazo de credito');
         }
         return <span className="text-gray-300">-</span>;
       }
@@ -696,51 +707,69 @@ export default function ExtratoBanco24h() {
         )}
         {!concLoading && conc?.disponivel && (() => {
           const extras = conc.creditosSemDeposito || [];
-          const porDia = extras.reduce((m, c) => {
-            m[c.data] = m[c.data] || { n: 0, v: 0 };
-            m[c.data].n++; m[c.data].v += c.valor;
-            return m;
-          }, {});
-          const tudoOk = extras.length === 0 && naoCreditados.length === 0;
+          const soma = (lista) => lista.reduce((s, d) => s + d.valor, 0);
+          const botoes = [
+            { id: 'todos', label: 'Todos', n: depositos.length, v: soma(depositos), on: 'bg-gray-700 text-white border-gray-700', off: 'bg-white text-gray-700 border-gray-300' },
+            { id: 'conciliados', label: 'Conciliados', n: contagem.conciliados.length, v: soma(contagem.conciliados), on: 'bg-green-600 text-white border-green-600', off: 'bg-green-50 text-green-700 border-green-300' },
+            { id: 'caixaSemBanco', label: 'No caixa e NAO no banco', n: contagem.caixaSemBanco.length, v: soma(contagem.caixaSemBanco), on: 'bg-red-600 text-white border-red-600', off: 'bg-red-50 text-red-700 border-red-300' },
+            { id: 'bancoSemCaixa', label: 'No banco e NAO no caixa', n: extras.length, v: soma(extras), on: 'bg-purple-600 text-white border-purple-600', off: 'bg-purple-50 text-purple-700 border-purple-300' },
+            { id: 'aguardando', label: 'Aguardando', n: contagem.aguardando.length, v: soma(contagem.aguardando), on: 'bg-gray-500 text-white border-gray-500', off: 'bg-gray-50 text-gray-600 border-gray-300' },
+          ];
           return (
-            <div className="space-y-3 mb-4">
-              {tudoOk && (
-                <div className="bg-green-50 border border-green-200 rounded-xl p-3 text-xs text-green-700">
-                  Conferido com o extrato {conc.conta?.nome}: todo deposito caiu no banco e nao ha credito sem deposito no periodo.
-                </div>
-              )}
-              {extras.length > 0 && (
-                <div className="bg-red-50 border border-red-300 rounded-xl p-4">
-                  <p className="text-red-700 text-sm font-bold">
-                    Credito no banco SEM deposito no ATM: {extras.length} lancamento(s) — {formatCentavos(conc.totalSemDeposito)}
-                  </p>
-                  <p className="text-red-600 text-xs mt-1">
-                    Entrou na conta {conc.conta?.nome} como DEP DINHEIRO ETV, mas nao existe deposito de mesmo valor no ATM. Pode ser credito em duplicidade da TecBan.
-                  </p>
-                  <div className="flex flex-wrap gap-2 mt-2">
-                    {Object.entries(porDia).sort(([a], [b]) => a.localeCompare(b)).map(([dia, t]) => (
-                      <span key={dia} className="bg-white border border-red-200 rounded-lg px-2.5 py-1 text-xs text-red-700">
-                        <strong>{formatDate(dia)}</strong>: {t.n} lanc. — {formatCentavos(t.v)}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {naoCreditados.length > 0 && (
-                <div className="bg-red-50 border border-red-300 rounded-xl p-4">
-                  <p className="text-red-700 text-sm font-bold">
-                    Deposito que NAO caiu no banco: {naoCreditados.length} — {formatCentavos(naoCreditados.reduce((s, d) => s + d.valor, 0))}
-                  </p>
-                  <p className="text-red-600 text-xs mt-1">
-                    Passaram {conc.prazoCreditoDias} dias e o valor nao apareceu no extrato. Clique no titulo da coluna "Caiu no Banco" para trazer esses depositos pro topo (use o NSU para reclamar com a TecBan).
-                  </p>
-                </div>
-              )}
+            <div className="bg-white rounded-xl p-3 mb-4 shadow-sm border border-gray-100">
+              <p className="text-xs text-gray-500 mb-2">
+                Conferencia com o extrato <strong>{conc.conta?.nome}</strong> (creditos DEP DINHEIRO ETV)
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {botoes.map(b => (
+                  <button key={b.id} onClick={() => setFiltroConc(b.id)}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${filtroConc === b.id ? b.on : b.off} ${b.n === 0 && b.id !== 'todos' ? 'opacity-50' : ''}`}>
+                    {b.label}: {b.n} <span className="font-medium">({formatCentavos(b.v)})</span>
+                  </button>
+                ))}
+              </div>
             </div>
           );
         })()}
 
+        {/* Créditos no banco sem depósito no ATM */}
+        {filtroConc === 'bancoSemCaixa' && conc?.disponivel && (
+          <div className="bg-white rounded-xl shadow-sm border border-purple-200 overflow-hidden mb-4">
+            <div className="bg-purple-50 px-4 py-3 border-b border-purple-200">
+              <p className="text-sm font-bold text-purple-800">Entrou no banco e NAO tem deposito no caixa (ATM)</p>
+              <p className="text-xs text-purple-700">Credito DEP DINHEIRO ETV na conta {conc.conta?.nome} sem deposito de mesmo valor no ATM. Pode ser credito em duplicidade da TecBan.</p>
+            </div>
+            {(conc.creditosSemDeposito || []).length === 0 ? (
+              <p className="px-4 py-8 text-center text-sm text-gray-400">Nenhum credito sem deposito no periodo</p>
+            ) : (
+              <table className="w-full">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 uppercase">Data do credito</th>
+                    <th className="px-4 py-2 text-right text-xs font-semibold text-gray-600 uppercase">Valor</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {[...conc.creditosSemDeposito].sort((a, b) => a.data.localeCompare(b.data) || b.valor - a.valor).map((c, i) => (
+                    <tr key={i}>
+                      <td className="px-4 py-2 text-sm text-gray-700">{formatDate(c.data)}</td>
+                      <td className="px-4 py-2 text-sm text-right font-bold text-purple-700">{formatCentavos(c.valor)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="bg-purple-50">
+                  <tr>
+                    <td className="px-4 py-2 text-sm font-bold text-purple-800">{conc.creditosSemDeposito.length} lancamento(s)</td>
+                    <td className="px-4 py-2 text-sm text-right font-extrabold text-purple-800">{formatCentavos(conc.totalSemDeposito)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            )}
+          </div>
+        )}
+
         {/* Tabela de depositos */}
+        {filtroConc !== 'bancoSemCaixa' && (
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
           <div className="overflow-x-auto" style={{ maxHeight: '65vh', overflowY: 'auto' }}>
             <table className="w-full">
@@ -876,6 +905,7 @@ export default function ExtratoBanco24h() {
             </div>
           )}
         </div>
+        )}
 
         {/* Resumo por dia */}
         {!loading && Object.keys(depositosPorDia).length > 1 && (

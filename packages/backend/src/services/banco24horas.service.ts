@@ -308,9 +308,10 @@ export class Banco24horasService {
   /**
    * Conferência ATM x banco: casa cada depósito com o crédito "DEP DINHEIRO ETV" no extrato
    * Santander da conta de crédito (um lançamento por depósito, mesmo valor).
-   * Regra do casamento: mesmo valor, crédito no dia do depósito ou até 5 dias depois
-   * (fim de semana + feriado). Depósitos de 7 dias antes entram como folga, senão os créditos
-   * do começo do período aparecem como "sem depósito" (efeito de borda).
+   * Regra do casamento: mesmo valor, crédito no dia do depósito ou até 10 dias depois
+   * (a TecBan já atrasou créditos 2-3 dias úteis, ex. 24-25/11/2026 sem crédito e tudo em 26-27).
+   * Depósitos de 15 dias antes entram como folga, senão os créditos do começo do período
+   * aparecem como "sem depósito" (efeito de borda — com 7 dias de folga deu falso alerta em dez/26).
    * Datas em YYYY-MM-DD (horário de Brasília).
    */
   static async getConciliacao(dataInicial: string, dataFinal: string): Promise<any> {
@@ -327,8 +328,8 @@ export class Banco24horasService {
       Math.round((new Date(`${a}T12:00:00Z`).getTime() - new Date(`${b}T12:00:00Z`).getTime()) / 86400000);
     const hoje = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
 
-    const FOLGA_ANTES = 7;
-    const PRAZO_CREDITO = 5;
+    const FOLGA_ANTES = 15;
+    const PRAZO_CREDITO = 10;
 
     // Depósitos: período + folga antes (fim do dia BRT = 03:00Z do dia seguinte)
     const depInicio = addDias(dataInicial, -FOLGA_ANTES);
