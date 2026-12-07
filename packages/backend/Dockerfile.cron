@@ -52,17 +52,21 @@ RUN echo "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" > /
     echo "LD_LIBRARY_PATH=/opt/oracle/instantclient_23_4" >> /etc/cron.d/prevencao && \
     echo "ORACLE_HOME=/opt/oracle/instantclient_23_4" >> /etc/cron.d/prevencao && \
     echo "" >> /etc/cron.d/prevencao && \
+    echo "# Cada tarefa roda com flock -n (se a rodada anterior ainda nao acabou, PULA em vez de empilhar)" >> /etc/cron.d/prevencao && \
+    echo "# e timeout (mata rodada travada). Sem isso, em 12/2026 rodadas de 10h empilharam processos" >> /etc/cron.d/prevencao && \
+    echo "# a cada 2 min, a Hostinger limitou a CPU da VPS e TODOS os sistemas cairam." >> /etc/cron.d/prevencao && \
+    echo "" >> /etc/cron.d/prevencao && \
     echo "# Verificação diária completa às 8h (vendas + bipagens + notificações do dia anterior)" >> /etc/cron.d/prevencao && \
-    echo "0 8 * * * root cd /app && npm run run:daily:verification:prod -- --runYesterday >> /var/log/cron.log 2>&1" >> /etc/cron.d/prevencao && \
+    echo "0 8 * * * root cd /app && flock -n /tmp/verif-diaria.lock timeout 60m npm run run:daily:verification:prod -- --runYesterday >> /var/log/cron.log 2>&1" >> /etc/cron.d/prevencao && \
     echo "" >> /etc/cron.d/prevencao && \
     echo "# Monitoramento contínuo a cada 2 minutos (dia atual, sem notificações)" >> /etc/cron.d/prevencao && \
-    echo "*/2 * * * * root cd /app && node dist/commands/daily-verification.command.js >> /var/log/cron.log 2>&1" >> /etc/cron.d/prevencao && \
+    echo "*/2 * * * * root cd /app && flock -n /tmp/verif-continua.lock timeout 20m node dist/commands/daily-verification.command.js >> /var/log/cron.log 2>&1" >> /etc/cron.d/prevencao && \
     echo "" >> /etc/cron.d/prevencao && \
     echo "# Monitoramento de última bipagem - alerta se não receber bipagens por mais de 1h (a cada 1h)" >> /etc/cron.d/prevencao && \
-    echo "0 * * * * root cd /app && node dist/commands/check-last-bip.command.js >> /var/log/cron.log 2>&1" >> /etc/cron.d/prevencao && \
+    echo "0 * * * * root cd /app && flock -n /tmp/last-bip.lock timeout 20m node dist/commands/check-last-bip.command.js >> /var/log/cron.log 2>&1" >> /etc/cron.d/prevencao && \
     echo "" >> /etc/cron.d/prevencao && \
     echo "# Monitoramento de emails DVR - verifica novos emails a cada 1 minuto" >> /etc/cron.d/prevencao && \
-    echo "*/1 * * * * root cd /app && node dist/commands/email-monitor.command.js >> /var/log/cron.log 2>&1" >> /etc/cron.d/prevencao && \
+    echo "*/1 * * * * root cd /app && flock -n /tmp/email-monitor.lock timeout 10m node dist/commands/email-monitor.command.js >> /var/log/cron.log 2>&1" >> /etc/cron.d/prevencao && \
     echo "" >> /etc/cron.d/prevencao && \
     chmod 0644 /etc/cron.d/prevencao && \
     crontab /etc/cron.d/prevencao

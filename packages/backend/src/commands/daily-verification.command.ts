@@ -214,6 +214,10 @@ export class DailyVerificationCommand {
 
     for (const sale of activeSales) {
       const activatedProductId = activeProductMap.get(sale.codProduto);
+      // Skipa vendas de produtos nao ativados (activated_product_id NOT NULL no DB),
+      // igual ao sells-sync.service. Sem isso UMA venda sem produto ativado derruba
+      // o INSERT do lote inteiro e nenhuma venda do dia fica verificada.
+      if (!activatedProductId) continue;
       const saleValueCents = Math.round(sale.valTotalProduto * 100);
       const normalizedProductCode = String(parseInt(sale.codProduto, 10));
 
