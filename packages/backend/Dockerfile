@@ -53,6 +53,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV LD_LIBRARY_PATH=/opt/oracle/instantclient_23_4:$LD_LIBRARY_PATH
 ENV ORACLE_HOME=/opt/oracle/instantclient_23_4
 
+# Threadpool do libuv: padrao 4. O oracledb em modo thick ocupa 1 thread por
+# chamada em andamento e dns.lookup (conexao nova pg/IMAP) disputa as mesmas.
+# 16 = folga + teste do bug "backend manco" (ver vault 2026-08-22-backend-nao-abre-conexao-nova).
+ENV UV_THREADPOOL_SIZE=16
+
 # Instalar apenas dependências de produção
 COPY package*.json ./
 RUN npm install --omit=dev && \

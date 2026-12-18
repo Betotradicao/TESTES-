@@ -14,6 +14,7 @@ import dotenv from 'dotenv';
 import path from 'path';
 import swaggerUi from 'swagger-ui-express';
 import { AppDataSource } from './config/database';
+import { iniciarSentinelaConexaoNova } from './services/sentinela-conexao-nova';
 import { swaggerSpec } from './config/swagger';
 import healthRouter from './routes/health.routes';
 import authRouter from './routes/auth.routes';
@@ -598,6 +599,9 @@ const startServer = async () => {
         }
       }
     }, 20000); // 20 segundos
+
+    // Autodefesa contra o backend "manco" (nao abre conexao nova) — se reinicia sozinho
+    iniciarSentinelaConexaoNova();
 
   } catch (error) {
     console.warn('⚠️ Database connection failed:', error);

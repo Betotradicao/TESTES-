@@ -217,5 +217,28 @@ tempo de vida** (4,5 a 23 dias) → não é vazamento que enche devagar; é um e
 ⚠️ O container **não tem `pgrep`** — achar o pid do node varrendo
 `/proc/[0-9]*/comm` (é o pid 7, não o 1, que é o `docker-init`).
 
+## 🔁 18/12/2026 — 7ª vez (e o sensor "manco" estava cego)
+
+Começou **18/12 05:04 UTC** (02:04 BRT), restart 14:03 UTC — **~9h**, 971 falhas. O sensor 2 do
+[[../arquitetura/radar-watchdog|watchdog]] existia desde 01/11 mas **via 0**: um logrotate
+`copytruncate` diário enchia o começo dos logs de `\x00` e o `docker logs` parava no lixo.
+Corrigido no watchdog (lê arquivo bruto) e regra removida. Perícia de threads **não** coletada.
+(13/12 teve restart por SellsSync preso "em voo", mas aquilo era sequela do link da loja, não este bug.)
+
+### 🛡️ Autodefesa no backend (18/12, aprovada pelo Roberto)
+`services/sentinela-conexao-nova.ts` (chamada no `startServer` do `index.ts`):
+- a cada 60 s abre `pg.Client` **novo** (fora do pool) + `SELECT 1`, timeout 15 s;
+- 3 falhas seguidas → **contraprova num processo filho** (`node -e`, mesmo `pg`, mesma URL):
+  filho conecta e o pai não = é ESTE bug → loga **perícia** (`/proc/self/task/*/wchan`, fds,
+  `UV_THREADPOOL_SIZE`) e `process.exit(1)` → Docker (`unless-stopped`) sobe de novo;
+  filho também falha = banco/rede → **não sai** (sem loop de restart com Postgres fora);
+- nunca sai nos primeiros 10 min de vida. Desligar: `SENTINELA_CONEXAO=off`.
+- Procurar no log: `🛡️ [Sentinela] PROCESSO MANCO` → a perícia vem junto, de graça.
+
+E `ENV UV_THREADPOOL_SIZE=16` no `Dockerfile` do backend (vale p/ todos os clientes no próximo
+deploy de cada um). WHY: oracledb roda em **modo thick** (`initOracleClient`) → cada chamada Oracle
+em andamento ocupa 1 thread do pool, a mesma pool do `dns.lookup` de toda conexão nova.
+Se o bug sumir/rarear depois disso, a pista é essa.
+
 ## 🏷️ Tags
 #bug #resolvido #tradicao #infra #watchdog #postgres

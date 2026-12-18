@@ -6,7 +6,7 @@ import { Pool } from 'pg';
 dotenv.config();
 
 // Construir DATABASE_URL a partir de variáveis separadas (Docker)
-function getDatabaseUrl(): string {
+export function getDatabaseUrl(): string {
   if (process.env.DATABASE_URL) {
     return process.env.DATABASE_URL;
   }

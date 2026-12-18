@@ -135,6 +135,39 @@ sem ação). Todos passaram em 01/11.
 **Instalar** = copiar o script por cima de `/opt/radar-watchdog/watchdog.sh` + criar
 `/opt/radar-watchdog/manco.list`. Sem `manco.list` o sensor 2 simplesmente não roda.
 
+## 🙈 Sensor 2 CEGO: logrotate `copytruncate` nos logs do Docker (18/12/2026)
+**Por que o "manco" voltou e ninguém reiniciou:** `/etc/logrotate.d/docker-containers`
+(criado 02/07/2026) faz `copytruncate` **diário** (~00:57) em `/var/lib/docker/containers/*/*-json.log`.
+O dockerd continua escrevendo no offset antigo → o arquivo fica com **MBs de `\x00` no começo**
+→ `docker logs` / `docker logs --since` **param de ler no lixo** (dockerd: `Error decoding log
+file … '\x00'`). O sensor 2 usa `docker logs --since` → **vê 0 erros** mesmo com 968 no arquivo.
+- Medido 18/12: 11 containers com zeros (todos os backends da lista); zerados 00:57:30 BRT.
+- `docker logs --tail N` ainda funciona (lê do fim) — por isso a gente vê o log e o vigia não.
+- O Docker **já rotaciona sozinho** (`daemon.json`: `max-size 10m`, `max-file 3`) → a regra do
+  logrotate é redundante e destrutiva. **Remover** (com backup); arquivos zerados somem na próxima
+  rotação do próprio Docker (10 MB).
+- Teste rápido: `head -c1 <LogPath> | od -An -tx1` = `00` → arquivo envenenado.
+
+**✅ Corrigido 18/12/2026 (com OK do Roberto):**
+1. Regra removida — backup em `/root/docker-containers.logrotate.bak-20261218`.
+2. `conta_falhas()` **não usa mais `docker logs`**: lê o arquivo bruto (`{{.LogPath}}` + `.1`),
+   `tr -d '\000'`, `grep -F` do padrão e compara o campo `"time"` (UTC, texto) com a janela.
+   Se não achar o LogPath, cai no `docker logs` antigo. Backup: `watchdog.sh.bak-2026-12-18`.
+   Validação: no mesmo arquivo, sensor novo = **971** erros do dia, `docker logs` = **0**.
+> 🔑 Lição: **sensor que lê log nunca confia só no `docker logs`** — qualquer coisa que corrompa
+> o começo do arquivo o deixa cego em silêncio, e "0 erros" parece saúde.
+
+## 🕳️ Ponto cego: SellsSync preso "em voo" (13/12/2026)
+Depois da queda do link da loja (08–10/12), **2 SellsSync ficaram pendurados em TCP morto** e o
+teto (`MAX_EM_VOO = 2`, `sells-sync.service.ts`) recusou todo sync novo por ≥2 dias
+("🛑 2 syncs ainda em voo … provável Oracle fora do ar" — 863x). Tela de vendas com erro.
+- Health = ok, Oracle por conexão NOVA = 198 ms → **nenhum sensor pegou** (nem o "manco").
+- Prova rápida: rodar `SELECT SYSDATE FROM DUAL` com `OracleService` num **processo separado** no
+  container; se responde e o log só mostra "em voo", o problema é o pool do processo vivo.
+- Resolveu: `docker restart prevencao-tradicao-backend` → sync voltou em 1 min (3–4 s cada).
+- ⏭️ Candidato a Sensor 3 (não feito, depende do Roberto): "em voo" contínuo há > 15 min com
+  Oracle respondendo por fora → restart, com as mesmas 5 travas.
+
 ## 🔗 Relacionados
 - [[../bugs-resolvidos/2026-07-25-backend-tradicao-congelou-queda-oracle|O incidente que motivou]]
 - [[estrutura-vps|Estrutura da VPS 46]]
